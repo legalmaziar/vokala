@@ -1,0 +1,13 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "vokala-legal-search",
+  "main": "worker/index.mjs",
+  "compatibility_date": "2026-12-15",
+  "ai": {
+    "binding": "AI"
+  },
+  "vars": {
+    "ALLOWED_ORIGINS": "https://legalmaziar.github.io",
+    "MODEL": "@cf/meta/llama-3.1-8b-instruct"
+  }
+}

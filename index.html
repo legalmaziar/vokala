@@ -7094,6 +7094,7 @@ html[data-theme="dark"] #accounts #accLedgerCard #paymentList .item{
             </div>
             <button type="button" id="lolExecuteBtn" class="btn small lol-exec-btn" onclick="runLawsSearch()">جستجو</button>
           </div>
+          <div class="lol-state">پرسش برای پردازش به Cloudflare Workers AI ارسال می‌شود؛ اطلاعات محرمانهٔ موکل یا پرونده را وارد نکنید.</div>
 
           <div id="lolVoiceStatus" class="lol-voice-status" style="display:none"></div>
 
@@ -36154,11 +36155,15 @@ html[data-theme="dark"] .lol-law-category.active,html[data-theme="dark"] .lol-la
 @media(max-width:600px){.lol-top-tabs{width:100%;gap:0;flex-wrap:nowrap}.lol-top-tab{flex:1 1 0;min-width:0;justify-content:center;padding:7px 5px;font-size:10.5px;border-radius:0}.lol-law-drawer{padding-inline:10px}.lol-law-category-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}.lol-law-category{padding:9px 8px;font-size:11px}.lol-law-subgroups{grid-template-columns:repeat(2,minmax(0,1fr))}.lol-law-menu-foot{align-items:flex-start}.lol-law-menu-foot span{max-width:70%}}
 </style>
 
+<script id="legal-search-api-config">
+window.VOKALA_LEGAL_SEARCH_API_URL = '';
+</script>
 <script id="online-legal-search-module">
 (function(){
   'use strict';
 
   const STARRED_STORAGE_KEY = 'baygani_legal_starred_v1';
+  const LEGAL_SEARCH_API_URL = String(window.VOKALA_LEGAL_SEARCH_API_URL || '').trim().replace(/\/+$/, '');
   const $ = id => document.getElementById(id);
   const escapeHtml = s => (typeof safe === 'function')
     ? safe(s)
@@ -36291,4 +36296,198 @@ html[data-theme="dark"] .lol-law-category.active,html[data-theme="dark"] .lol-la
         <div class="card lol-idle-card">
           <div class="lc-placeholder">
             موتور جستجوی آنلاین حقوقی آماده است.<br>
-            متن کامل قوانین، مواد قانونی، آرای وحدت رویه و نظریات مشورتی در نتایج نمایش داده می‌شود و با زدن روی هر مورد می‌تو�
+            برای شروع، عبارت موردنظر را وارد کنید.
+          </div>
+        </div>`;
+    }
+  };
+
+  function closeLawPage() {
+    const page = $('lolLawPage');
+    if (page) page.style.display = 'none';
+  }
+
+  function lolRenderStarredPane() {
+    const pane = $('lolStarredPane');
+    if (!pane) return;
+    const items = readStarredItems();
+    lolUpdateStarBadge();
+    if (!items.length) {
+      pane.innerHTML = '<div class="card lol-empty">هنوز موردی ستاره‌دار نشده است.</div>';
+      return;
+    }
+
+    pane.innerHTML = `<div class="lol-starred-pills" role="group" aria-label="فیلتر موارد ذخیره‌شده">
+      ${[['all','همه'],['law','قوانین'],['unity_ruling','آرای وحدت رویه'],['advisory_opinion','نظریات مشورتی'],['ai_answer','پاسخ‌های هوشمند']].map(([key,label]) =>
+        `<button type="button" class="lol-sf-btn${lolStarredFilterGroup === key ? ' active' : ''}" onclick="lolSetStarredFilter('${key}')">${label}</button>`
+      ).join('')}
+    </div><div class="lol-stack" style="margin-top:12px">${items.map((item,index) => ({item,index}))
+      .filter(({item}) => lolStarredFilterGroup === 'all' || item.type === lolStarredFilterGroup)
+      .map(({item,index}) => `<article class="lol-doc"><header class="lol-doc-head">
+        <div class="lol-doc-heading"><b class="lol-doc-title">${escapeHtml(item.title || 'سند حقوقی')}</b>
+        <span class="lol-doc-sub">${escapeHtml(item.authority || item.typeLabel || '')}</span></div>
+        <div class="lol-doc-icons"><button type="button" class="lol-icon is-starred" aria-label="حذف از ستاره‌دارها" title="حذف" onclick="lolRemoveStarred(${index})">★</button>
+        ${item.sourceUrl ? `<a class="lol-icon" href="${escapeHtml(item.sourceUrl)}" target="_blank" rel="noopener noreferrer" aria-label="باز کردن منبع" title="باز کردن منبع">↗</a>` : ''}</div>
+      </header>${item.article ? `<div class="lol-text">${escapeHtml(item.article)}</div>` : ''}</article>`).join('')}
+    </div>`;
+  }
+
+  window.lolSetStarredFilter = function(group) {
+    lolStarredFilterGroup = ['law','unity_ruling','advisory_opinion','ai_answer'].includes(group) ? group : 'all';
+    lolRenderStarredPane();
+  };
+
+  window.lolRemoveStarred = function(index) {
+    const items = readStarredItems();
+    if (!Number.isInteger(index) || index < 0 || index >= items.length) return;
+    items.splice(index, 1);
+    writeStarredItems(items);
+    lolRenderStarredPane();
+  };
+
+  window.lolToggleStarred = function(item) {
+    if (!item || typeof item !== 'object') return false;
+    const items = readStarredItems();
+    const index = items.findIndex(existing => sameStarred(existing, item));
+    if (index >= 0) items.splice(index, 1);
+    else items.unshift(item);
+    writeStarredItems(items);
+    if (lolActiveMainTab === 'starred') lolRenderStarredPane();
+    return index < 0;
+  };
+
+  const lawCatalog = [
+    { title: 'قوانین مدنی و خانواده', laws: ['قانون مدنی', 'قانون حمایت خانواده', 'قانون مسئولیت مدنی', 'قانون روابط موجر و مستأجر'] },
+    { title: 'آیین دادرسی', laws: ['قانون آیین دادرسی دادگاه‌های عمومی و انقلاب در امور مدنی', 'قانون آیین دادرسی کیفری', 'قانون اجرای احکام مدنی'] },
+    { title: 'کیفری', laws: ['قانون مجازات اسلامی', 'قانون تشدید مجازات مرتکبین ارتشاء و اختلاس و کلاهبرداری', 'قانون مبارزه با مواد مخدر'] },
+    { title: 'کار و تأمین اجتماعی', laws: ['قانون کار', 'قانون تأمین اجتماعی', 'قانون بیمه بیکاری'] },
+    { title: 'تجارت و شرکت‌ها', laws: ['قانون تجارت', 'لایحه قانونی اصلاح قسمتی از قانون تجارت', 'قانون صدور چک'] },
+    { title: 'مالیات و مقررات مالی', laws: ['قانون مالیات‌های مستقیم', 'قانون مالیات بر ارزش افزوده', 'قانون وصول برخی از درآمدهای دولت و مصرف آن در موارد معین'] }
+  ];
+
+  function renderLawCatalog(value) {
+    const host = $('lolLawMenuContent');
+    if (!host) return;
+    const query = normSimple(value);
+    const sections = lawCatalog.map((category,categoryIndex) => {
+      const laws = category.laws.map((title,lawIndex) => ({title,lawIndex}))
+        .filter(law => !query || normSimple(category.title + ' ' + law.title).includes(query));
+      if (!laws.length) return '';
+      return `<section><div class="lol-law-breadcrumb">${escapeHtml(category.title)}</div>
+        <div class="lol-law-items">${laws.map(law =>
+          `<button type="button" class="lol-law-item" onclick="lolSelectCatalogLaw(${categoryIndex},${law.lawIndex})">${escapeHtml(law.title)}</button>`
+        ).join('')}</div></section>`;
+    }).join('');
+    host.innerHTML = sections || '<div class="lol-law-empty">موردی پیدا نشد.</div>';
+  }
+
+  let previousBodyOverflow = '';
+
+  window.lolOpenLawMenu = function() {
+    const overlay = $('lolLawMenuOverlay');
+    if (!overlay) return;
+    const input = $('lolLawCatalogSearch');
+    if (input) input.value = '';
+    renderLawCatalog('');
+    previousBodyOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    overlay.style.display = 'flex';
+    $('lolLawMenuBtn')?.setAttribute('aria-expanded', 'true');
+    input?.focus();
+  };
+
+  window.lolCloseLawMenu = function() {
+    const overlay = $('lolLawMenuOverlay');
+    if (overlay) overlay.style.display = 'none';
+    document.body.style.overflow = previousBodyOverflow;
+    $('lolLawMenuBtn')?.setAttribute('aria-expanded', 'false');
+  };
+
+  window.lolFilterLawCatalog = function(value) {
+    renderLawCatalog(value);
+  };
+
+  window.lolSelectCatalogLaw = function(categoryIndex, lawIndex) {
+    const law = lawCatalog[categoryIndex]?.laws[lawIndex];
+    if (!law) return;
+    const input = $('lawsSearchInput');
+    if (input) {
+      input.value = law;
+      window.lolPendingSelectedLaw = { title: law };
+      lolOnSearchInputChange();
+    }
+    lolCloseLawMenu();
+    lolSwitchMainTab('search');
+    runLawsSearch();
+  };
+
+  window.runLawsSearch = async function() {
+    const query = $('lawsSearchInput')?.value.trim();
+    const host = $('lawsSearchResults');
+    if (!host) return;
+    if (!query) {
+      host.innerHTML = '<div class="card lol-empty" role="status">عبارت جستجو را وارد کنید.</div>';
+      return;
+    }
+    if (!LEGAL_SEARCH_API_URL) {
+      host.innerHTML = '<div class="card lol-empty" role="status">آدرس Cloudflare Worker در تنظیمات این صفحه وارد نشده است؛ موتور آنلاین هنوز متصل نیست.</div>';
+      return;
+    }
+
+    const token = ++lolSearchToken;
+    const button = $('lolExecuteBtn');
+    if (button) button.disabled = true;
+    host.innerHTML = '<div class="card lol-empty" role="status">در حال دریافت پاسخ از موتور هوشمند…</div>';
+    try {
+      const response = await fetch(`${LEGAL_SEARCH_API_URL}/api/search`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ query })
+      });
+      const data = await response.json().catch(() => ({}));
+      if (token !== lolSearchToken) return;
+      if (!response.ok) throw new Error(data.error || `درخواست با کد ${response.status} ناموفق بود.`);
+      if (typeof data.answer !== 'string' || !data.answer.trim()) throw new Error('موتور پاسخ معتبری برنگرداند.');
+
+      const savedItem = {
+        id: `ai_answer:${normSimple(query)}`,
+        title: query,
+        article: data.answer.trim(),
+        authority: data.model || 'Workers AI',
+        type: 'ai_answer',
+        createdAt: new Date().toISOString()
+      };
+      const starred = isItemStarred(savedItem);
+      host.innerHTML = `<article class="lol-doc"><header class="lol-doc-head">
+        <div class="lol-doc-heading"><b class="lol-doc-title">پاسخ موتور هوشمند</b>
+        <span class="lol-doc-sub">${escapeHtml(savedItem.authority)}</span></div>
+        <div class="lol-doc-icons"><button type="button" class="lol-icon${starred ? ' is-starred' : ''}" id="lolAnswerStarBtn" aria-label="ذخیره پاسخ">${starred ? '★' : '☆'}</button></div>
+      </header><div class="lol-text">${escapeHtml(savedItem.article).replace(/\n/g, '<br>')}</div>
+      <div class="lol-state" style="padding:0 14px 12px">${escapeHtml(data.disclaimer || 'این پاسخ توسط هوش مصنوعی تولید شده و منبع حقوقی آن راستی‌آزمایی نشده است.')}</div></article>`;
+      $('lolAnswerStarBtn')?.addEventListener('click', event => {
+        const nowStarred = window.lolToggleStarred(savedItem);
+        event.currentTarget.classList.toggle('is-starred', nowStarred);
+        event.currentTarget.textContent = nowStarred ? '★' : '☆';
+      });
+    } catch (error) {
+      if (token !== lolSearchToken) return;
+      console.error('[legal-search]', error);
+      host.innerHTML = `<div class="card lol-empty" role="alert">${escapeHtml(error.message || 'ارتباط با موتور هوشمند برقرار نشد.')}</div>`;
+    } finally {
+      if (token === lolSearchToken && button) button.disabled = false;
+    }
+  };
+
+  window.lolToggleVoiceInput = function() {
+    showToastMsg('ورود صوتی در این مرورگر/نسخه پیکربندی نشده است.');
+  };
+
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && $('lolLawMenuOverlay')?.style.display !== 'none') lolCloseLawMenu();
+  });
+
+  lolUpdateStarBadge();
+})();
+</script>
+</body>
+</html>
